@@ -48,6 +48,7 @@
 #include <dialogs/dialog_page_settings.h>
 #include <dialogs/dialog_update_pcb.h>
 #include <dialogs/dialog_assign_netclass.h>
+#include <dialogs/dialog_modeless_command.h>
 #include <dialog_plot.h>
 #include <dialogs/rule_editor_dialog_base.h>
 #include <dialogs/dialog_find_by_properties.h>
@@ -67,6 +68,7 @@
 #include <tools/drawing_tool.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_edit_table_tool.h>
+#include <tools/pcb_modeless_commands.h>
 #include <tools/pcb_picker_tool.h>
 #include <tools/pcb_selection_conditions.h>
 #include <tools/pcb_selection_tool.h>
@@ -979,6 +981,40 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
 int BOARD_EDITOR_CONTROL::ToggleLayersManager( const TOOL_EVENT& aEvent )
 {
     getEditFrame<PCB_EDIT_FRAME>()->ToggleLayersManager();
+    return 0;
+}
+
+
+int BOARD_EDITOR_CONTROL::ModelessCommand( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME* frame = getEditFrame<PCB_EDIT_FRAME>();
+
+    const PCBNEW_SETTINGS::MODELESS_COMMANDS& cfg =
+            frame->GetPcbNewSettings()->m_ModelessCommands;
+
+    if( !cfg.enabled )
+    {
+        frame->ShowInfoBarMsg( _( "Modeless commands are disabled.  Enable them in "
+                                  "Preferences > PCB Editor > Modeless Commands." ) );
+        return 0;
+    }
+
+    PCB_MODELESS_COMMANDS commands( frame );
+
+    DIALOG_MODELESS_COMMAND dlg( frame, _( "Command" ),
+            [&commands]( const wxString& aCommand )
+            {
+                return commands.Preview( aCommand );
+            },
+            [&commands]( const wxString& aCommand )
+            {
+                return commands.Execute( aCommand );
+            },
+            cfg.keep_open );
+
+    if( dlg.ShowModal() == wxID_OK && !cfg.keep_open )
+        commands.Execute( dlg.GetCommand() );
+
     return 0;
 }
 
@@ -2339,6 +2375,7 @@ void BOARD_EDITOR_CONTROL::setTransitions()
     Go( &BOARD_EDITOR_CONTROL::UpdateSchematicFromPCB, ACTIONS::updateSchematicFromPcb.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ShowEeschema,           PCB_ACTIONS::showEeschema.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ToggleLayersManager,    PCB_ACTIONS::showLayersManager.MakeEvent() );
+    Go( &BOARD_EDITOR_CONTROL::ModelessCommand,        PCB_ACTIONS::modelessCommand.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ToggleProperties,       ACTIONS::showProperties.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ToggleNetInspector,     PCB_ACTIONS::showNetInspector.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ToggleLibraryTree,      PCB_ACTIONS::showDesignBlockPanel.MakeEvent() );

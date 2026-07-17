@@ -58,6 +58,7 @@
 #include <nlohmann/json.hpp>
 #include <dialogs/dialog_configure_paths.h>
 #include <dialogs/panel_grid_settings.h>
+#include <dialogs/panel_pcb_modeless_commands.h>
 #include <panel_display_options.h>
 #include <panel_edit_options.h>
 #include <panel_fp_editor_field_defaults.h>
@@ -432,6 +433,10 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
         case PANEL_PCB_ORIGINS_AXES:
             return new PANEL_PCBNEW_DISPLAY_ORIGIN( aParent, GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ),
                                                     FRAME_PCB_EDITOR );
+
+        case PANEL_PCB_MODELESS_CMDS:
+            return new PANEL_PCB_MODELESS_COMMANDS( aParent,
+                                                    GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) );
 
         case PANEL_PCB_EDIT_OPTIONS:
         {

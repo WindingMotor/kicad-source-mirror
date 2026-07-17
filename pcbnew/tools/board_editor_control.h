@@ -89,6 +89,10 @@ public:
     int UpdateSchematicFromPCB( const TOOL_EVENT& aEvent );
     int ShowEeschema( const TOOL_EVENT& aEvent );
     int ToggleLayersManager( const TOOL_EVENT& aEvent );
+
+    ///< Prompt for and execute a modeless command (quick active-layer / visibility change).
+    int ModelessCommand( const TOOL_EVENT& aEvent );
+
     int ToggleProperties( const TOOL_EVENT& aEvent );
     int ToggleNetInspector( const TOOL_EVENT& aEvent );
     int ToggleSearch( const TOOL_EVENT& aEvent );

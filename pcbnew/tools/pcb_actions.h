@@ -478,6 +478,7 @@ public:
     static TOOL_ACTION toggleExcludeFromPosFiles;
 
     static TOOL_ACTION showLayersManager;
+    static TOOL_ACTION modelessCommand;
     static TOOL_ACTION showNetInspector;
     static TOOL_ACTION zonesManager;
 

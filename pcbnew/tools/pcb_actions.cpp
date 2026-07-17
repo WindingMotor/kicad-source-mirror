@@ -1706,6 +1706,13 @@ TOOL_ACTION PCB_ACTIONS::showLayersManager( TOOL_ACTION_ARGS()
         .ToolbarState( TOOLBAR_STATE::TOGGLE )
         .Icon( BITMAPS::layers_manager ) );
 
+TOOL_ACTION PCB_ACTIONS::modelessCommand( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.EditorControl.modelessCommand" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( 'Q' )
+        .FriendlyName( _( "Modeless Command" ) )
+        .Tooltip( _( "Type a quick command to change the active layer or layer visibility" ) ) );
+
 TOOL_ACTION PCB_ACTIONS::showNetInspector( TOOL_ACTION_ARGS()
         .Name( "pcbnew.Control.showNetInspector" )
         .Scope( AS_GLOBAL )

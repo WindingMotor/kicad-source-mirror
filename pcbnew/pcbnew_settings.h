@@ -168,6 +168,13 @@ public:
         bool doNotExportUnconnectedPads;
     };
 
+    struct MODELESS_COMMANDS
+    {
+        bool enabled;
+        bool keep_open;
+        bool keep_edge_cuts_visible;
+    };
+
     struct DIALOG_DRC
     {
         bool report_all_track_errors;
@@ -240,6 +247,7 @@ public:
     DIALOG_EXPORT_D356 m_ExportD356;
     DIALOG_DRC         m_DRCDialog;
     FOOTPRINT_CHOOSER  m_FootprintChooser;
+    MODELESS_COMMANDS  m_ModelessCommands;
 
     WINDOW_SETTINGS    m_FootprintViewer;
     WINDOW_SETTINGS    m_FootprintWizard;

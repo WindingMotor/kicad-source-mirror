@@ -286,6 +286,15 @@ PCBNEW_SETTINGS::PCBNEW_SETTINGS()
     m_params.emplace_back( new PARAM<bool>( "export_d356.doNotExportUnconnectedPads",
             &m_ExportD356.doNotExportUnconnectedPads, false ) );
 
+    m_params.emplace_back( new PARAM<bool>( "modeless_commands.enabled",
+            &m_ModelessCommands.enabled, true ) );
+
+    m_params.emplace_back( new PARAM<bool>( "modeless_commands.keep_open",
+            &m_ModelessCommands.keep_open, false ) );
+
+    m_params.emplace_back( new PARAM<bool>( "modeless_commands.keep_edge_cuts_visible",
+            &m_ModelessCommands.keep_edge_cuts_visible, true ) );
+
     addParamsForWindow( &m_FootprintViewer, "footprint_viewer" );
 
     m_params.emplace_back( new PARAM<double>( "footprint_viewer.zoom",
