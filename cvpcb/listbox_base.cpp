@@ -29,9 +29,11 @@
 
 ITEMS_LISTBOX_BASE::ITEMS_LISTBOX_BASE( CVPCB_MAINFRAME* aParent, wxWindowID aId,
                                         const wxPoint& aLocation, const wxSize& aSize,
-                                        long aStyle ) :
-        wxListView( aParent, aId, aLocation, aSize, LISTBOX_STYLE | aStyle ),
+                                        long aStyle, wxWindow* aWindowParent ) :
+        wxListView( aWindowParent ? aWindowParent : aParent, aId, aLocation, aSize,
+                    LISTBOX_STYLE | aStyle ),
         m_isClosing( false ),
+        m_parent( aParent ),
         m_columnWidth( 0 )
 {
     InsertColumn( 0, wxEmptyString );
@@ -49,13 +51,13 @@ void ITEMS_LISTBOX_BASE::UpdateWidth( int aLine )
         m_columnWidth = 0;
 
         for( int ii = 0; ii < itemCount; ii++ )
-            UpdateLineWidth( (unsigned)ii, dc );
+            UpdateLineWidth( static_cast<unsigned>( ii ), dc );
     }
     // Zero or above: update from a single line.
     else
     {
         if( aLine < itemCount )
-            UpdateLineWidth( (unsigned)aLine, dc );
+            UpdateLineWidth( static_cast<unsigned>( aLine ), dc );
     }
 }
 
@@ -102,5 +104,5 @@ void ITEMS_LISTBOX_BASE::DeselectAll()
 
 CVPCB_MAINFRAME* ITEMS_LISTBOX_BASE::GetParent() const
 {
-    return (CVPCB_MAINFRAME*) wxListView::GetParent();
+    return m_parent;
 }

@@ -90,6 +90,8 @@ public:
      */
     int ShowFootprintViewer( const TOOL_EVENT& aEvent );
 
+    int ToggleEmbeddedPreview( const TOOL_EVENT& aEvent );
+
     /**
      * Filter the footprint list by toggling the given filter type.
      *

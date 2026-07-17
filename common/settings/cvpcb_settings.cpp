@@ -30,7 +30,10 @@ CVPCB_SETTINGS::CVPCB_SETTINGS() :
         PCB_VIEWERS_SETTINGS_BASE( "cvpcb", cvpcbSchemaVersion ),
         m_FilterFlags( 0 ),
         m_LibrariesWidth( 0 ),
-        m_FootprintsWidth( 0 )
+        m_FootprintsWidth( 0 ),
+        m_FootprintsOnLeft( true ),
+        m_EmbeddedPreviewVisible( false ),
+        m_EmbeddedPreviewHeight( 0 )
 {
     // We always snap and don't let the user configure it
     m_FootprintViewerMagneticSettings.pads     = MAGNETIC_OPTIONS::CAPTURE_ALWAYS;
@@ -43,6 +46,12 @@ CVPCB_SETTINGS::CVPCB_SETTINGS() :
 
     m_params.emplace_back( new PARAM<int>( "libraries_pane_width", &m_LibrariesWidth, 0 ) );
     m_params.emplace_back( new PARAM<int>( "footprints_pane_width", &m_FootprintsWidth, 0 ) );
+    m_params.emplace_back( new PARAM<bool>( "footprints_pane_on_left", &m_FootprintsOnLeft,
+                                             true ) );
+    m_params.emplace_back( new PARAM<bool>( "embedded_preview_visible",
+                                             &m_EmbeddedPreviewVisible, false ) );
+    m_params.emplace_back( new PARAM<int>( "embedded_preview_height",
+                                            &m_EmbeddedPreviewHeight, 0 ) );
 
     addParamsForWindow( &m_FootprintViewer, "footprint_viewer" );
 

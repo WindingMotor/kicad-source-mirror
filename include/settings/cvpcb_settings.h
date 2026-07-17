@@ -43,6 +43,9 @@ public:
     wxString            m_FilterString;
     int                 m_LibrariesWidth;
     int                 m_FootprintsWidth;
+    bool                m_FootprintsOnLeft;
+    bool                m_EmbeddedPreviewVisible;
+    int                 m_EmbeddedPreviewHeight;
 
 protected:
 

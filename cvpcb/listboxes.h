@@ -23,11 +23,20 @@
 #include <wx/listctrl.h>
 #include <footprint_filter.h>
 #include <memory>
+#include <set>
+#include <vector>
+#include <wx/panel.h>
 
 /*  Forward declarations of all top-level window classes. */
 class CVPCB_MAINFRAME;
 class COMPONENT;
 class FOOTPRINT_LIST;
+class SYMBOLS_LISTBOX_MODEL;
+class WX_DATAVIEWCTRL;
+class wxChoice;
+class wxDataViewEvent;
+class wxSearchCtrl;
+class wxStaticText;
 
 #define LISTBOX_STYLE     ( wxBORDER_NONE | wxLC_NO_HEADER | wxLC_REPORT | wxLC_VIRTUAL | \
                             wxVSCROLL | wxHSCROLL )
@@ -40,7 +49,8 @@ class ITEMS_LISTBOX_BASE : public wxListView
 public:
     ITEMS_LISTBOX_BASE( CVPCB_MAINFRAME* aParent, wxWindowID aId,
                         const wxPoint& aLocation = wxDefaultPosition,
-                        const wxSize& aSize = wxDefaultSize, long aStyle = 0 );
+                        const wxSize& aSize = wxDefaultSize, long aStyle = 0,
+                        wxWindow* aWindowParent = nullptr );
 
     virtual ~ITEMS_LISTBOX_BASE() = default;
 
@@ -80,7 +90,8 @@ protected:
     bool m_isClosing;
 
 private:
-    int  m_columnWidth;
+    CVPCB_MAINFRAME* m_parent;
+    int              m_columnWidth;
 };
 
 
@@ -99,13 +110,13 @@ public:
         FILTERING_BY_LIBRARY              = 0x0004
     };
 
-    FOOTPRINTS_LISTBOX( CVPCB_MAINFRAME* parent, wxWindowID id );
+    FOOTPRINTS_LISTBOX( CVPCB_MAINFRAME* aParent, wxWindowID aId,
+                        wxWindow* aWindowParent = nullptr );
     virtual ~FOOTPRINTS_LISTBOX() = default;
 
     int      GetCount();
     void     SetSelection( int aIndex, bool aState = true );
     void     SetSelectedFootprint( const LIB_ID& aFPID );
-    void     SetString( unsigned linecount, const wxString& text );
 
     /**
      * Populate the wxListCtrl with the footprints from \a aList that meet the filter
@@ -138,23 +149,33 @@ public:
 
 private:
     wxArrayString  m_footprintList;
+    wxArrayString  m_footprintIds;
 };
 
 
 class LIBRARY_LISTBOX : public ITEMS_LISTBOX_BASE
 {
 public:
-    LIBRARY_LISTBOX( CVPCB_MAINFRAME* parent, wxWindowID id );
+    enum FILTER_MODE
+    {
+        SHOW_ALL_LIBRARIES,
+        SHOW_PINNED_LIBRARIES
+    };
+
+    LIBRARY_LISTBOX( CVPCB_MAINFRAME* aParent, wxWindowID aId,
+                     wxWindow* aWindowParent = nullptr );
     virtual ~LIBRARY_LISTBOX() = default;
 
     int      GetCount();
     void     SetSelection( int index, bool State = true );
-    void     SetString( unsigned linecount, const wxString& text );
     void     AppendLine( const wxString& text );
     void     Finish();
     void     ClearList();
+    void     SetFilter( const wxString& aFilter, FILTER_MODE aMode );
+    int      GetTotalCount() const { return static_cast<int>( m_allLibraries.size() ); }
 
     wxString GetSelectedLibrary();
+    void     SetSelectedLibrary( const wxString& aLibrary );
     wxString OnGetItemText( long item, long column ) const override;
 
     void     OnSelectLibrary( wxListEvent& event );
@@ -175,60 +196,63 @@ public:
     DECLARE_EVENT_TABLE();
 
 private:
+    void rebuildFilter();
+
+    wxArrayString  m_allLibraries;
     wxArrayString  m_libraryList;
+    wxString       m_filter;
+    FILTER_MODE    m_filterMode = SHOW_ALL_LIBRARIES;
+    bool           m_rebuildingFilter = false;
 };
 
 
-class SYMBOLS_LISTBOX : public ITEMS_LISTBOX_BASE
+class SYMBOLS_LISTBOX : public wxPanel
 {
 public:
-    SYMBOLS_LISTBOX( CVPCB_MAINFRAME* parent, wxWindowID id );
-    virtual ~SYMBOLS_LISTBOX() = default;
+    SYMBOLS_LISTBOX( CVPCB_MAINFRAME* aParent, wxWindowID aId );
+    ~SYMBOLS_LISTBOX() override;
 
     void     Clear();
     int      GetCount();
+    int      GetSelection() const;
+    std::vector<unsigned int> GetSelectedComponents() const;
 
-    /**
-     * This overloaded function MUST be provided for the wxLC_VIRTUAL mode
-     * because real data is not handled by #ITEMS_LISTBOX_BASE.
-     */
-    wxString OnGetItemText( long item, long column ) const override;
-    wxListItemAttr* OnGetItemAttr( long item) const override;
+    void     SetComponents( const std::vector<COMPONENT*>& aComponents );
+    void     SetSelection( int aComponentIndex, bool aState = true );
+    void     DeselectAll();
+    void     RefreshComponent( unsigned int aComponentIndex );
+    void     RefreshAssignments();
+    void     AppendWarning( int aIndex );
+    void     RemoveWarning( int aIndex );
 
-    /*
-     * Enable or disable an item
-     */
-    void     SetSelection( int index, bool State = true );
-    void     SetString( unsigned linecount, const wxString& text );
-    void     AppendLine( const wxString& text );
-    void     AppendWarning( int index );
-    void     RemoveWarning( int index );
+    bool     HasFocus() const override;
+    void     SetFocus() override;
+    void     Shutdown() { m_isClosing = true; }
 
-    // Events functions:
+    int      GetFilterControlHeight() const;
+    void     SetFilterControlHeight( int aHeight );
 
-    /**
-     * Called on a key press.
-     *
-     * Call default handler for some special keys, and for "ASCII" keys, select the first
-     * component that the name starts by the letter.
-     *
-     * This is the default behavior of a listbox, but because we use virtual lists, the
-     * listbox does not know anything to what is displayed, we must handle this behavior
-     * here.  Furthermore the reference of components is not at the beginning of displayed
-     * lines (the first word is the line number).
-     */
-    void     OnChar( wxKeyEvent& event );
-
-    void     OnSelectComponent( wxListEvent& event );
-
-    DECLARE_EVENT_TABLE();
-
-public:
-    wxArrayString                   m_SymbolList;
+    WX_DATAVIEWCTRL* GetView() const { return m_view; }
 
 private:
-    std::vector<long>               m_symbolWarning;
-    std::unique_ptr<wxListItemAttr> m_warningAttr;
+    void rebuild();
+    void updateSummary();
+    void onFilterChanged( wxCommandEvent& aEvent );
+    void onSelectionChanged( wxDataViewEvent& aEvent );
+    void onItemActivated( wxDataViewEvent& aEvent );
+
+    CVPCB_MAINFRAME*             m_parent;
+    wxSearchCtrl*                m_search;
+    wxChoice*                    m_statusFilter;
+    wxChoice*                    m_groupBy;
+    wxChoice*                    m_sortBy;
+    wxStaticText*                m_summary;
+    WX_DATAVIEWCTRL*             m_view;
+    SYMBOLS_LISTBOX_MODEL*       m_model;
+    std::vector<COMPONENT*>      m_components;
+    std::set<unsigned int>       m_symbolWarnings;
+    bool                         m_isClosing;
+    bool                         m_rebuilding;
 };
 
 

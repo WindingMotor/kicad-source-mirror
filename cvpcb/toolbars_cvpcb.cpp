@@ -51,7 +51,8 @@ std::optional<TOOLBAR_CONFIGURATION> CVPCB_TOOLBAR_SETTINGS::DefaultToolbarConfi
               .AppendAction( ACTIONS::showFootprintLibTable );
 
         config.AppendSeparator()
-              .AppendAction( CVPCB_ACTIONS::showFootprintViewer );
+              .AppendAction( CVPCB_ACTIONS::showFootprintViewer )
+              .AppendAction( CVPCB_ACTIONS::toggleEmbeddedPreview );
 
         config.AppendSeparator()
               .AppendAction( CVPCB_ACTIONS::gotoPreviousNA )
@@ -63,10 +64,6 @@ std::optional<TOOLBAR_CONFIGURATION> CVPCB_TOOLBAR_SETTINGS::DefaultToolbarConfi
               .AppendAction( CVPCB_ACTIONS::autoAssociate )
               .AppendAction( CVPCB_ACTIONS::deleteAll );
 
-        // Add tools for footprint names filtering:
-        config.AppendSeparator()
-              .AppendSpacer( 15 )
-              .AppendControl( CVPCB_ACTION_TOOLBAR_CONTROLS::footprintFilter );
         break;
     }
 
@@ -79,41 +76,9 @@ void CVPCB_MAINFRAME::configureToolbars()
 {
     EDA_BASE_FRAME::configureToolbars();
 
-    auto footprintFilterFactory =
-        [this]( ACTION_TOOLBAR* aToolbar )
-        {
-
-            // wxGTK with GTK3 has a serious issue with bold texts: strings are incorrectly sized
-            // and truncated after the first space.
-            // so use SetLabelMarkup is a trick to fix this issue.
-            wxString msg_bold = _( "Footprint Filters:" );
-            wxStaticText* text = new wxStaticText( m_tbTopMain, wxID_ANY, msg_bold );
-            text->SetFont( m_tbTopMain->GetFont().Bold() );
-
-            #ifdef __WXGTK3__
-            text->SetLabelMarkup( "<b>" + msg_bold + "</b>" );
-            #endif
-
-            aToolbar->AddControl( text );
-
-            aToolbar->Add( CVPCB_ACTIONS::FilterFPbyFPFilters );
-            aToolbar->Add( CVPCB_ACTIONS::filterFPbyPin );
-            aToolbar->Add( CVPCB_ACTIONS::FilterFPbyLibrary );
-
-            aToolbar->AddScaledSeparator( this );
-
-            if( !m_tcFilterString )
-            {
-                m_tcFilterString = new wxTextCtrl( aToolbar, wxID_ANY, wxEmptyString, wxDefaultPosition,
-                                                   wxDefaultSize, wxTE_PROCESS_ENTER );
-            }
-
-            // Min size on Mac is (a not very useful) single character
-            m_tcFilterString->SetMinSize( wxSize( 150, -1 ) );
-            m_tcFilterString->Bind( wxEVT_TEXT_ENTER, &CVPCB_MAINFRAME::onTextFilterChanged, this );
-
-            aToolbar->AddControl( m_tcFilterString );
-        };
+    // Keep the factory registered for existing customized toolbar files, but intentionally
+    // render nothing: footprint filters now live beside the footprint search field.
+    auto footprintFilterFactory = []( ACTION_TOOLBAR* ) {};
 
     RegisterCustomToolbarControlFactory( CVPCB_ACTION_TOOLBAR_CONTROLS::footprintFilter, footprintFilterFactory );
 }

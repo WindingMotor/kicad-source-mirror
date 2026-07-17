@@ -22,6 +22,7 @@
 #include <cvpcb_mainframe.h>
 #include <cvpcb_id.h>
 #include <wx/log.h>
+#include <wx/wupdlock.h>
 #include "lib_tree_model_adapter.h"
 
 
@@ -29,30 +30,17 @@
 /* ListBox handling the library list */
 /***************************************/
 
-LIBRARY_LISTBOX::LIBRARY_LISTBOX( CVPCB_MAINFRAME* parent, wxWindowID id ) :
-        ITEMS_LISTBOX_BASE( parent, id, wxDefaultPosition, wxDefaultSize, wxLC_SINGLE_SEL )
+LIBRARY_LISTBOX::LIBRARY_LISTBOX( CVPCB_MAINFRAME* aParent, wxWindowID aId,
+                                  wxWindow* aWindowParent ) :
+        ITEMS_LISTBOX_BASE( aParent, aId, wxDefaultPosition, wxDefaultSize, wxLC_SINGLE_SEL,
+                            aWindowParent )
 {
 }
 
 
 int LIBRARY_LISTBOX::GetCount()
 {
-    return (int) m_libraryList.Count();
-}
-
-
-void LIBRARY_LISTBOX::SetString( unsigned linecount, const wxString& text )
-{
-    unsigned count = m_libraryList.Count();
-
-    if( count > 0 )
-    {
-        if( linecount >= count )
-            linecount = count - 1;
-
-        m_libraryList[linecount] = text;
-        UpdateWidth( linecount );
-    }
+    return static_cast<int>( m_libraryList.Count() );
 }
 
 
@@ -74,17 +62,43 @@ wxString LIBRARY_LISTBOX::GetSelectedLibrary()
 }
 
 
+void LIBRARY_LISTBOX::SetSelectedLibrary( const wxString& aLibrary )
+{
+    for( unsigned int ii = 0; ii < m_libraryList.size(); ++ii )
+    {
+        wxString candidate = m_libraryList[ii];
+        candidate.Trim( false );
+
+        if( candidate.StartsWith( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol() ) )
+            candidate = candidate.substr( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol().length() );
+
+        if( candidate == aLibrary )
+        {
+            SetSelection( ii );
+            return;
+        }
+    }
+}
+
+
 void LIBRARY_LISTBOX::AppendLine( const wxString& text )
 {
-    m_libraryList.Add( wxT( " " ) + text );
-    int lines = m_libraryList.Count();
-    SetItemCount( lines );
+    m_allLibraries.Add( wxT( " " ) + text );
 }
 
 
 wxString LIBRARY_LISTBOX::OnGetItemText( long item, long column ) const
 {
-    return m_libraryList.Item( item );
+    if( item < 0 || item >= static_cast<long>( m_libraryList.GetCount() ) )
+        return wxEmptyString;
+
+    wxString label = m_libraryList.Item( item );
+    label.Trim( false );
+
+    if( label.StartsWith( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol() ) )
+        label = label.substr( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol().length() );
+
+    return label;
 }
 
 
@@ -108,17 +122,86 @@ void LIBRARY_LISTBOX::SetSelection( int index, bool State )
 
 void LIBRARY_LISTBOX::Finish()
 {
-    if( m_libraryList.Count() )
-    {
-        RefreshItems( 0L, m_libraryList.Count() - 1 );
-        UpdateWidth();
-    }
+    rebuildFilter();
 }
 
 
 void LIBRARY_LISTBOX::ClearList()
 {
+    m_allLibraries.clear();
     m_libraryList.clear();
+    SetItemCount( 0 );
+}
+
+
+void LIBRARY_LISTBOX::SetFilter( const wxString& aFilter, FILTER_MODE aMode )
+{
+    wxString selected = GetSelectedLibrary();
+    m_filter = aFilter.Lower();
+    m_filterMode = aMode;
+    m_rebuildingFilter = true;
+    rebuildFilter();
+
+    for( unsigned int ii = 0; ii < m_libraryList.size(); ++ii )
+    {
+        wxString candidate = m_libraryList[ii];
+        candidate.Trim( false );
+
+        if( candidate.StartsWith( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol() ) )
+            candidate = candidate.substr( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol().length() );
+
+        if( candidate == selected )
+        {
+            SetSelection( ii );
+            break;
+        }
+    }
+
+    m_rebuildingFilter = false;
+}
+
+
+void LIBRARY_LISTBOX::rebuildFilter()
+{
+    wxArrayString filteredLibraries;
+
+    for( const wxString& entry : m_allLibraries )
+    {
+        wxString name = entry;
+        name.Trim( false );
+        bool pinned = name.StartsWith( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol() );
+
+        if( m_filterMode == SHOW_PINNED_LIBRARIES && !pinned )
+            continue;
+
+        wxString searchable = pinned
+                                      ? name.substr( LIB_TREE_MODEL_ADAPTER::GetPinningSymbol().length() )
+                                      : name;
+
+        if( !m_filter.IsEmpty() && searchable.Lower().Find( m_filter ) == wxNOT_FOUND )
+            continue;
+
+        filteredLibraries.Add( entry );
+    }
+
+    // wxGTK may request virtual row text while the item count is changing.  Keep the old
+    // backing array valid until the control has discarded its old rows, then install the new
+    // array and count as one frozen update.
+    wxWindowUpdateLocker freeze( this );
+    DeselectAll();
+    DeleteAllItems();
+    m_libraryList = std::move( filteredLibraries );
+    SetItemCount( m_libraryList.Count() );
+
+    if( m_libraryList.Count() )
+    {
+        RefreshItems( 0L, m_libraryList.Count() - 1 );
+        UpdateWidth();
+    }
+    else
+    {
+        Refresh();
+    }
 }
 
 
@@ -189,6 +272,9 @@ void LIBRARY_LISTBOX::OnChar( wxKeyEvent& event )
 
 void LIBRARY_LISTBOX::OnSelectLibrary( wxListEvent& event )
 {
+    if( m_rebuildingFilter )
+        return;
+
     // Apply the filter
     GetParent()->SetFootprintFilter( FOOTPRINTS_LISTBOX::FILTERING_BY_LIBRARY,
                                      CVPCB_MAINFRAME::FILTER_ENABLE );

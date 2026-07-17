@@ -254,25 +254,23 @@ bool CVPCB_MAINFRAME::readNetListAndFpFiles( const std::string& aNetlist )
     }
 
     int firstUnassigned = wxNOT_FOUND;
+    std::vector<COMPONENT*> components;
 
-    // Populates the component list box:
+    // Populate the structured symbol assignment view.
     for( unsigned i = 0; i < m_netlist.GetCount(); i++ )
     {
         COMPONENT* component = m_netlist.GetComponent( i );
-
-        msg = formatSymbolDesc( m_symbolsListBox->GetCount() + 1,
-                                component->GetReference(),
-                                component->GetValue(),
-                                From_UTF8( component->GetFPID().Format().c_str() ) );
-
-        m_symbolsListBox->AppendLine( msg );
+        components.emplace_back( component );
 
         if( firstUnassigned == wxNOT_FOUND && component->GetFPID().empty() )
             firstUnassigned = i;
 
-        if( !m_FootprintsList->GetFootprintInfo( component->GetFPID().Format().wx_str() ) )
+        if( !component->GetFPID().empty()
+                && !m_FootprintsList->GetFootprintInfo( component->GetFPID().Format().wx_str() ) )
             m_symbolsListBox->AppendWarning( i );
     }
+
+    m_symbolsListBox->SetComponents( components );
 
     if( firstUnassigned >= 0 )
         m_symbolsListBox->SetSelection( firstUnassigned, true );

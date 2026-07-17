@@ -43,6 +43,9 @@ public:
     /// Open the footprint viewer
     static TOOL_ACTION showFootprintViewer;
 
+    /// Toggle the embedded footprint preview
+    static TOOL_ACTION toggleEmbeddedPreview;
+
     /// Navigate the component tree
     static TOOL_ACTION gotoPreviousNA;
     static TOOL_ACTION gotoNextNA;

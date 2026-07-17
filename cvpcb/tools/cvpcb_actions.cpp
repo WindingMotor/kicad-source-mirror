@@ -49,6 +49,15 @@ TOOL_ACTION CVPCB_ACTIONS::showFootprintViewer( TOOL_ACTION_ARGS()
         .Icon( BITMAPS::show_footprint ) );
 
 
+TOOL_ACTION CVPCB_ACTIONS::toggleEmbeddedPreview( TOOL_ACTION_ARGS()
+        .Name( "cvpcb.Control.ToggleEmbeddedPreview" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Toggle Footprint Preview" ) )
+        .Tooltip( _( "Show or hide the embedded footprint preview" ) )
+        .Icon( BITMAPS::module )
+        .ToolbarState( TOOLBAR_STATE::TOGGLE ) );
+
+
 // Actions to handle management tasks
 TOOL_ACTION CVPCB_ACTIONS::showEquFileTable( TOOL_ACTION_ARGS()
         .Name( "cvpcb.Control.ShowEquFileTable" )

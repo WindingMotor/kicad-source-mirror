@@ -214,6 +214,13 @@ int CVPCB_CONTROL::ShowFootprintViewer( const TOOL_EVENT& aEvent )
 }
 
 
+int CVPCB_CONTROL::ToggleEmbeddedPreview( const TOOL_EVENT& aEvent )
+{
+    m_frame->ToggleEmbeddedFootprintPreview();
+    return 0;
+}
+
+
 int CVPCB_CONTROL::ToggleFootprintFilter( const TOOL_EVENT& aEvent )
 {
     m_frame->SetFootprintFilter( aEvent.Parameter<FOOTPRINTS_LISTBOX::FP_FILTER_T>(),
@@ -340,6 +347,8 @@ void CVPCB_CONTROL::setTransitions()
 
     // Run the footprint viewer
     Go( &CVPCB_CONTROL::ShowFootprintViewer,   CVPCB_ACTIONS::showFootprintViewer.MakeEvent() );
+    Go( &CVPCB_CONTROL::ToggleEmbeddedPreview,
+        CVPCB_ACTIONS::toggleEmbeddedPreview.MakeEvent() );
 
     // Management actions
     Go( &CVPCB_CONTROL::ShowEquFileTable,      CVPCB_ACTIONS::showEquFileTable.MakeEvent() );

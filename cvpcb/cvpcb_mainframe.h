@@ -34,7 +34,12 @@ class ACTION_MENU;
 class TOOL_DISPATCHER;
 class wxAuiToolBar;
 class wxStaticText;
+class wxChoice;
+class wxPanel;
+class wxSearchCtrl;
+class wxSplitterWindow;
 class DISPLAY_FOOTPRINTS_FRAME;
+class FOOTPRINT_PREVIEW_WIDGET;
 
 namespace CV { struct IFACE; }
 
@@ -298,6 +303,9 @@ public:
     wxString GetSelectedFootprint();
 
     void RefreshFootprintViewer();
+    void ToggleEmbeddedFootprintPreview();
+    bool IsEmbeddedFootprintPreviewVisible() const { return m_embeddedPreviewVisible; }
+    void SetFootprintsPaneOnLeft( bool aOnLeft );
 
     void SetStatusText( const wxString& aText, int aNumber = 0 ) override;
 
@@ -332,9 +340,6 @@ protected:
     int readSchematicNetlist( const std::string& aNetlist );
 
 private:
-    wxString formatSymbolDesc( int idx, const wxString& aReference, const wxString& aValue,
-                               const wxString& aFootprint );
-
     /**
      * Setup the tool system for the CVPCB main frame.
      */
@@ -348,6 +353,9 @@ private:
     void onTextFilterChanged( wxCommandEvent& event );
 
     void updateFootprintViewerOnIdle( wxIdleEvent& aEvent );
+    void updateEmbeddedFootprintPreview();
+    void setEmbeddedFootprintPreviewVisible( bool aVisible );
+    void updateFootprintFilterButton();
 
     void onTextFilterChangedTimer( wxTimerEvent& aEvent );
 
@@ -384,7 +392,18 @@ private:
     FOOTPRINTS_LISTBOX*       m_footprintListBox;
     LIBRARY_LISTBOX*          m_librariesListBox;
     SYMBOLS_LISTBOX*          m_symbolsListBox;
-    wxTextCtrl*               m_tcFilterString;
+    wxPanel*                  m_librariesPanel;
+    wxPanel*                  m_footprintsPanel;
+    wxSearchCtrl*             m_libraryFilterCtrl;
+    wxChoice*                 m_libraryViewChoice;
+    wxStaticText*             m_librarySummary;
+    wxSearchCtrl*             m_tcFilterString;
+    wxButton*                 m_footprintFilterButton;
+    wxSplitterWindow*         m_footprintSplitter;
+    FOOTPRINT_PREVIEW_WIDGET* m_footprintPreview;
+    bool                      m_embeddedPreviewVisible;
+    int                       m_embeddedPreviewHeight;
+    bool                      m_footprintsOnLeft;
     wxStaticText*             m_statusLine1;
     wxStaticText*             m_statusLine2;
     wxStaticText*             m_statusLine3;
