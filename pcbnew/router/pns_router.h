@@ -279,6 +279,11 @@ private:
     ROUTER_MODE       m_mode;
     LOGGER*           m_logger;
 
+    // ROUTER predates tools which temporarily create a nested router instance and several PNS
+    // algorithms still obtain the active router through GetInstance().  Preserve the previous
+    // instance so destroying a short-lived router does not leave the editor router inaccessible.
+    ROUTER*           m_previousRouter;
+
     wxString          m_toolStatusbarName;
     wxString          m_failureReason;
 };

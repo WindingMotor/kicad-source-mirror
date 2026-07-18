@@ -28,6 +28,7 @@
 
 #include <geometry/shape_circle.h>
 #include <geometry/shape_arc.h>
+#include <geometry/direction45.h>
 #include <geometry/eda_angle.h>
 #include <router/pns_component_dragger.h>
 #include <router/pns_dragger.h>
@@ -38,6 +39,7 @@
 #include <router/pns_kicad_iface.h>
 #include <router/pns_node.h>
 #include <router/pns_router.h>
+#include <router/pns_sketch_router.h>
 #include <router/pns_segment.h>
 #include <router/pns_shove.h>
 #include <router/pns_solid.h>
@@ -370,6 +372,85 @@ struct PNS_TEST_FIXTURE
 PNS::RULE_RESOLVER* MOCK_PNS_KICAD_IFACE::GetRuleResolver()
 {
     return &m_testFixture->m_ruleResolver;
+}
+
+
+BOOST_AUTO_TEST_CASE( PNSNestedRouterRestoresActiveInstance )
+{
+    PNS::ROUTER* previousRouter = PNS::ROUTER::GetInstance();
+
+    {
+        PNS::ROUTER editorRouter;
+
+        BOOST_CHECK_EQUAL( PNS::ROUTER::GetInstance(), &editorRouter );
+
+        {
+            PNS::ROUTER temporaryRouter;
+            BOOST_CHECK_EQUAL( PNS::ROUTER::GetInstance(), &temporaryRouter );
+        }
+
+        BOOST_CHECK_EQUAL( PNS::ROUTER::GetInstance(), &editorRouter );
+    }
+
+    BOOST_CHECK_EQUAL( PNS::ROUTER::GetInstance(), previousRouter );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( PNSSketchRouteKeepsLongGuideRuns, PNS_TEST_FIXTURE )
+{
+    PNS::ROUTING_SETTINGS settings( nullptr, "" );
+    m_router->LoadSettings( &settings );
+
+    PNS::NODE world;
+    world.SetMaxClearance( 10000000 );
+    world.SetRuleResolver( &m_ruleResolver );
+
+    SHAPE_LINE_CHAIN guide;
+    guide.Append( VECTOR2I( 2000000, 0 ) );
+    guide.Append( VECTOR2I( 2000000, 5000000 ) );
+    guide.Append( VECTOR2I( 8000000, 5000000 ) );
+    guide.Append( VECTOR2I( 8000000, 0 ) );
+
+    PNS::SKETCH_ROUTER::CONNECTION connection;
+    connection.source = VECTOR2I( 0, 0 );
+    connection.target = VECTOR2I( 10000000, 0 );
+    connection.net = reinterpret_cast<PNS::NET_HANDLE>( 1 );
+    connection.width = 200000;
+    connection.clearance = 200000;
+
+    PNS::SKETCH_ROUTER sketchRouter( m_router );
+    PNS::SKETCH_ROUTER::RESULT result =
+            sketchRouter.Route( &world, guide, { connection }, F_Cu );
+
+    BOOST_REQUIRE_EQUAL( result.failed, 0 );
+    BOOST_REQUIRE_EQUAL( result.lines.size(), 1 );
+
+    const SHAPE_LINE_CHAIN& path = result.lines.front().CLine();
+    int                     maximumY = 0;
+
+    for( const VECTOR2I& point : path.CPoints() )
+        maximumY = std::max( maximumY, point.y );
+
+    // Endpoint cleanup must not take the globally shorter direct route across the guide.  The
+    // result only needs to remain in the broad area requested by the sketch.
+    BOOST_CHECK_GE( maximumY, 4500000 );
+
+    const int minimumMiterLength = 1200000;
+
+    for( int i = 1; i < path.SegmentCount() - 1; ++i )
+    {
+        if( path.CSegment( i ).Length() >= minimumMiterLength )
+            continue;
+
+        DIRECTION_45 previous( path.CSegment( i - 1 ) );
+        DIRECTION_45 middle( path.CSegment( i ) );
+        DIRECTION_45 next( path.CSegment( i + 1 ) );
+        bool crampedMiter = previous.Angle( middle ) == DIRECTION_45::ANG_OBTUSE
+                            && middle.Angle( next ) == DIRECTION_45::ANG_OBTUSE
+                            && previous.Angle( next ) == DIRECTION_45::ANG_RIGHT;
+
+        BOOST_CHECK( !crampedMiter );
+    }
 }
 
 

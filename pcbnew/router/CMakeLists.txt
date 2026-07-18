@@ -47,6 +47,7 @@ set( PCBNEW_PNS_SRCS
     pns_router.cpp
     pns_routing_settings.cpp
     pns_shove.cpp
+    pns_sketch_router.cpp
     pns_sizes_settings.cpp
     pns_solid.cpp
     pns_tool_base.cpp
@@ -88,6 +89,7 @@ set( PCBNEW_PNS_QA_SRCS
     pns_router.cpp
     pns_routing_settings.cpp
     pns_shove.cpp
+    pns_sketch_router.cpp
     pns_sizes_settings.cpp
     pns_solid.cpp
     pns_topology.cpp

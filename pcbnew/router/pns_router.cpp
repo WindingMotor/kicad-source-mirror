@@ -59,6 +59,7 @@ static ROUTER* theRouter;
 
 ROUTER::ROUTER()
 {
+    m_previousRouter = theRouter;
     theRouter = this;
 
     m_state = IDLE;
@@ -87,7 +88,10 @@ ROUTER* ROUTER::GetInstance()
 ROUTER::~ROUTER()
 {
     ClearWorld();
-    theRouter = nullptr;
+
+    if( theRouter == this )
+        theRouter = m_previousRouter;
+
     delete m_logger;
 }
 

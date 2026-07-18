@@ -86,6 +86,8 @@ using namespace std::placeholders;
 #include "pns_logger.h"
 #include "pns_placement_algo.h"
 #include "pns_drag_algo.h"
+#include "pns_segment.h"
+#include "pns_sketch_router.h"
 
 #include "pns_kicad_iface.h"
 
@@ -2005,6 +2007,357 @@ int ROUTER_TOOL::RouteSelected( const TOOL_EVENT& aEvent )
 }
 
 
+int ROUTER_TOOL::SketchRoute( const TOOL_EVENT& aEvent )
+{
+    PCB_EDIT_FRAME*     editFrame = getEditFrame<PCB_EDIT_FRAME>();
+    PCB_SELECTION_TOOL* selectionTool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+    PCB_SELECTION       selection = selectionTool->GetSelection();
+    PCB_LAYER_ID        boardLayer = editFrame->GetActiveLayer();
+
+    if( m_router->RoutingInProgress() )
+        return 0;
+
+    std::vector<PAD*> selectedPads;
+
+    for( EDA_ITEM* item : selection.GetItemsSortedBySelectionOrder() )
+    {
+        if( PAD* pad = dynamic_cast<PAD*>( item ) )
+            selectedPads.push_back( pad );
+    }
+
+    if( selectedPads.empty() )
+    {
+        editFrame->ShowInfoBarError( _( "Select one or more pads with unrouted connections first." ),
+                                     true );
+        return 0;
+    }
+
+    std::set<PAD*> selectedPadSet( selectedPads.begin(), selectedPads.end() );
+    std::shared_ptr<CONNECTIVITY_DATA> connectivity = editFrame->GetBoard()->GetConnectivity();
+
+    struct EDGE_CANDIDATE
+    {
+        PAD*                             pad;
+        std::shared_ptr<const CN_ANCHOR> padAnchor;
+        std::shared_ptr<const CN_ANCHOR> otherAnchor;
+        BOARD_CONNECTED_ITEM*            otherParent;
+    };
+
+    std::vector<EDGE_CANDIDATE> edgeCandidates;
+
+    for( PAD* pad : selectedPads )
+    {
+        RN_NET* net = connectivity->GetRatsnestForNet( pad->GetNetCode() );
+
+        if( !net )
+            continue;
+
+        for( const CN_EDGE& edge : net->GetEdges() )
+        {
+            std::shared_ptr<const CN_ANCHOR> sourceAnchor = edge.GetSourceNode();
+            std::shared_ptr<const CN_ANCHOR> targetAnchor = edge.GetTargetNode();
+
+            if( !sourceAnchor || sourceAnchor->Dirty() || !targetAnchor || targetAnchor->Dirty() )
+                continue;
+
+            if( sourceAnchor->Parent() != pad && targetAnchor->Parent() != pad )
+                continue;
+
+            std::shared_ptr<const CN_ANCHOR> padAnchor = sourceAnchor->Parent() == pad
+                                                               ? sourceAnchor : targetAnchor;
+            std::shared_ptr<const CN_ANCHOR> otherAnchor = sourceAnchor->Parent() == pad
+                                                                 ? targetAnchor : sourceAnchor;
+            BOARD_CONNECTED_ITEM* otherParent = otherAnchor->Parent();
+
+            if( !otherParent )
+                continue;
+
+            // If both ends are selected, emit this ratsnest edge only once.
+            if( PAD* otherPad = dynamic_cast<PAD*>( otherParent );
+                    otherPad && selectedPadSet.contains( otherPad )
+                    && std::less<PAD*>{}( otherPad, pad ) )
+            {
+                continue;
+            }
+
+            edgeCandidates.push_back( { pad, padAnchor, otherAnchor, otherParent } );
+        }
+    }
+
+    if( edgeCandidates.empty() )
+    {
+        editFrame->ShowInfoBarError( _( "The selected pads have no unrouted ratsnest connections." ),
+                                     true );
+        return 0;
+    }
+
+    auto allConnectionsOnLayer =
+            [&]( PCB_LAYER_ID aLayer )
+            {
+                if( !IsCopperLayer( aLayer ) )
+                    return false;
+
+                for( const EDGE_CANDIDATE& candidate : edgeCandidates )
+                {
+                    if( !candidate.pad->IsOnLayer( aLayer )
+                            || !candidate.otherParent->IsOnLayer( aLayer ) )
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+
+    if( !allConnectionsOnLayer( boardLayer ) )
+    {
+        boardLayer = UNDEFINED_LAYER;
+
+        for( PCB_LAYER_ID layer : editFrame->GetBoard()->GetEnabledLayers().CuStack() )
+        {
+            if( allConnectionsOnLayer( layer ) )
+            {
+                boardLayer = layer;
+                break;
+            }
+        }
+    }
+
+    if( boardLayer == UNDEFINED_LAYER )
+    {
+        editFrame->ShowInfoBarError(
+                _( "The selected connections do not share a single enabled copper layer." ), true );
+        return 0;
+    }
+
+    editFrame->SetActiveLayer( boardLayer );
+
+    // Sketch routing is a self-contained operation.  Do not use the interactive router's cached
+    // interface here: the router tool can outlive a board-model replacement when pcbnew is opened
+    // from the project manager.  A local interface guarantees that its board, rule resolver, and
+    // world all belong to the current frame.
+    PNS_KICAD_IFACE sketchIface;
+    sketchIface.SetBoard( editFrame->GetBoard() );
+    sketchIface.SetView( getView() );
+    sketchIface.SetHostTool( this );
+
+    PCBNEW_SETTINGS* settings = editFrame->GetPcbNewSettings();
+
+    if( !settings->m_PnsSettings )
+    {
+        settings->m_PnsSettings =
+                std::make_unique<PNS::ROUTING_SETTINGS>( settings, "tools.pns" );
+    }
+
+    PNS::ROUTER sketchPnsRouter;
+    sketchPnsRouter.SetInterface( &sketchIface );
+    sketchPnsRouter.LoadSettings( settings->m_PnsSettings.get() );
+    sketchPnsRouter.SyncWorld();
+    sketchIface.SetStartLayerFromPCBNew( boardLayer );
+
+    int pnsLayer = sketchIface.GetPNSLayerFromBoardLayer( boardLayer );
+    std::vector<PNS::SKETCH_ROUTER::CONNECTION> connections;
+    BOARD_DESIGN_SETTINGS& designSettings = editFrame->GetBoard()->GetDesignSettings();
+
+    for( const EDGE_CANDIDATE& candidate : edgeCandidates )
+    {
+        PNS::SEGMENT dummyTrack;
+        dummyTrack.SetEnds( candidate.padAnchor->Pos(), candidate.padAnchor->Pos() );
+        dummyTrack.SetLayer( pnsLayer );
+        dummyTrack.SetNet( candidate.pad->GetNet() );
+
+        int trackWidth = designSettings.m_TrackMinWidth;
+
+        if( designSettings.UseNetClassTrack() )
+        {
+            PNS::CONSTRAINT widthConstraint;
+
+            if( sketchPnsRouter.GetRuleResolver()->QueryConstraint(
+                        PNS::CONSTRAINT_TYPE::CT_WIDTH, &dummyTrack, nullptr, pnsLayer,
+                        &widthConstraint ) )
+            {
+                trackWidth = std::max( trackWidth, widthConstraint.m_Value.PinnedOpt() );
+            }
+        }
+        else
+        {
+            trackWidth = std::max( trackWidth, designSettings.GetCurrentTrackWidth() );
+        }
+
+        int clearance = designSettings.m_MinClearance;
+        PNS::CONSTRAINT clearanceConstraint;
+
+        if( sketchPnsRouter.GetRuleResolver()->QueryConstraint(
+                    PNS::CONSTRAINT_TYPE::CT_CLEARANCE, &dummyTrack, nullptr, pnsLayer,
+                    &clearanceConstraint )
+                && clearanceConstraint.m_Value.HasMin() )
+        {
+            clearance = std::max( clearance, clearanceConstraint.m_Value.Min() );
+        }
+
+        PNS::SKETCH_ROUTER::CONNECTION connection;
+        connection.source = candidate.padAnchor->Pos();
+        connection.target = candidate.otherAnchor->Pos();
+        connection.net = candidate.pad->GetNet();
+        connection.width = trackWidth;
+        connection.clearance = clearance;
+        connections.push_back( connection );
+    }
+
+    TOOL_EVENT pushedEvent = aEvent;
+    editFrame->PushTool( aEvent );
+    Activate();
+
+    VIEW_CONTROLS* viewControls = getViewControls();
+    viewControls->ShowCursor( true );
+    viewControls->ForceCursorPosition( false );
+    editFrame->GetCanvas()->SetCurrentCursor( KICURSOR::PENCIL );
+    editFrame->ShowInfoBarMsg( _( "Click to start, draw the freeform bundle centerline, then "
+                                 "click again to generate 45-degree tracks." ) );
+
+    SHAPE_LINE_CHAIN guide;
+    bool started = false;
+    bool cancelled = false;
+    bool drawingDone = false;
+    const int sampleDistance = pcbIUScale.mmToIU( 0.15 );
+
+    while( TOOL_EVENT* event = Wait() )
+    {
+        if( event->IsClick( BUT_LEFT ) )
+        {
+            VECTOR2I point = event->Position();
+
+            if( !started )
+            {
+                guide.Append( point );
+                started = true;
+                viewControls->SetAutoPan( true );
+            }
+            else if( guide.PointCount() > 1 )
+            {
+                guide.Append( point );
+                drawingDone = true;
+                break;
+            }
+        }
+        else if( started && ( event->IsMotion() || event->IsDrag( BUT_LEFT ) ) )
+        {
+            VECTOR2I point = event->Position();
+
+            if( guide.PointCount() == 0
+                    || ( point - guide.CLastPoint() ).EuclideanNorm() >= sampleDistance )
+            {
+                guide.Append( point );
+                sketchIface.EraseView();
+                sketchIface.DisplayPathLine( guide, 1 );
+            }
+        }
+        else if( event->IsCancelInteractive() || event->IsActivate() )
+        {
+            cancelled = true;
+            break;
+        }
+        else
+        {
+            event->SetPassEvent();
+        }
+    }
+
+    viewControls->SetAutoPan( false );
+
+    if( drawingDone )
+        guide.Simplify( pcbIUScale.mmToIU( 0.05 ) );
+
+    PNS::SKETCH_ROUTER::RESULT routeResult;
+
+    if( !cancelled && guide.PointCount() > 1 )
+    {
+        PNS::SKETCH_ROUTER sketchRouter( &sketchPnsRouter );
+        routeResult = sketchRouter.Route( sketchPnsRouter.GetWorld(), guide, connections,
+                                          pnsLayer );
+
+        sketchIface.EraseView();
+        sketchIface.DisplayPathLine( guide, 0 );
+
+        int previewClearance = 0;
+
+        for( const PNS::SKETCH_ROUTER::CONNECTION& connection : connections )
+            previewClearance = std::max( previewClearance, connection.clearance );
+
+        for( const PNS::LINE& line : routeResult.lines )
+            sketchIface.DisplayItem( &line, previewClearance );
+
+        if( routeResult.lines.empty() )
+        {
+            editFrame->ShowInfoBarError( _( "Sketch routing could not find a DRC-clean path." ),
+                                         true );
+            cancelled = true;
+        }
+        else
+        {
+            wxString status = _( "Click or press Enter to accept the sketch route; press Esc to "
+                                 "cancel." );
+
+            if( routeResult.failed )
+            {
+                status += wxString::Format( _( " %zu connection(s) could not be routed." ),
+                                            routeResult.failed );
+            }
+
+            editFrame->ShowInfoBarMsg( status );
+
+            while( TOOL_EVENT* event = Wait() )
+            {
+                if( event->IsClick( BUT_LEFT ) || event->IsAction( &ACTIONS::finishInteractive ) )
+                    break;
+
+                if( event->IsCancelInteractive() || event->IsActivate() )
+                {
+                    cancelled = true;
+                    break;
+                }
+
+                event->SetPassEvent();
+            }
+        }
+    }
+
+    sketchIface.EraseView();
+
+    if( !cancelled && !routeResult.lines.empty() )
+    {
+        BOARD_COMMIT commit( this );
+
+        for( const PNS::LINE& line : routeResult.lines )
+        {
+            const SHAPE_LINE_CHAIN& chain = line.CLine();
+
+            for( int segment = 0; segment < chain.SegmentCount(); ++segment )
+            {
+                SEG geometry = chain.CSegment( segment );
+
+                if( geometry.A == geometry.B )
+                    continue;
+
+                PCB_TRACK* track = new PCB_TRACK( editFrame->GetBoard() );
+                track->SetStart( geometry.A );
+                track->SetEnd( geometry.B );
+                track->SetWidth( line.Width() );
+                track->SetLayer( boardLayer );
+                track->SetNet( static_cast<NETINFO_ITEM*>( line.Net() ) );
+                commit.Add( track );
+            }
+        }
+
+        commit.Push( _( "Sketch route" ) );
+    }
+
+    editFrame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+    editFrame->PopTool( pushedEvent );
+    return 0;
+}
+
+
 int ROUTER_TOOL::MainLoop( const TOOL_EVENT& aEvent )
 {
     if( m_inRouterTool )
@@ -3143,6 +3496,7 @@ void ROUTER_TOOL::setTransitions()
 
     Go( &ROUTER_TOOL::MainLoop,               PCB_ACTIONS::routeSingleTrack.MakeEvent() );
     Go( &ROUTER_TOOL::MainLoop,               PCB_ACTIONS::routeDiffPair.MakeEvent() );
+    Go( &ROUTER_TOOL::SketchRoute,            PCB_ACTIONS::routeSketch.MakeEvent() );
     Go( &ROUTER_TOOL::RouteSelected,          PCB_ACTIONS::routerRouteSelected.MakeEvent() );
     Go( &ROUTER_TOOL::RouteSelected,          PCB_ACTIONS::routerRouteSelectedFromEnd.MakeEvent() );
     Go( &ROUTER_TOOL::RouteSelected,          PCB_ACTIONS::routerAutorouteSelected.MakeEvent() );

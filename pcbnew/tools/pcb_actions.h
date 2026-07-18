@@ -261,6 +261,9 @@ public:
     /// Activation of the Push and Shove router (differential pair mode)
     static TOOL_ACTION routeDiffPair;
 
+    /// Route selected pad connections as a bundle following a free-form sketch
+    static TOOL_ACTION routeSketch;
+
     static TOOL_ACTION tuneSingleTrack;
     static TOOL_ACTION tuneDiffPair;
     static TOOL_ACTION tuneSkew;

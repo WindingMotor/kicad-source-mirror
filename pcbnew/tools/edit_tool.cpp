@@ -232,6 +232,7 @@ static std::shared_ptr<CONDITIONAL_MENU> makeRoutingToolsMenu( TOOL_INTERACTIVE*
     menu->AddItem( PCB_ACTIONS::unrouteSelected, isRoutable );
     menu->AddItem( PCB_ACTIONS::unrouteSegment, isRoutable );
     menu->AddItem( PCB_ACTIONS::routerAutorouteSelected, isRoutable );
+    menu->AddItem( PCB_ACTIONS::routeSketch, isRoutable );
 
     return menu;
 }

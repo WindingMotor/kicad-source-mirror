@@ -2654,6 +2654,14 @@ TOOL_ACTION PCB_ACTIONS::routeDiffPair( TOOL_ACTION_ARGS()
         .Flags( AF_ACTIVATE )
         .Parameter( PNS::PNS_MODE_ROUTE_DIFF_PAIR ) );
 
+TOOL_ACTION PCB_ACTIONS::routeSketch( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.Sketch" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Sketch Route Selected" ) )
+        .Tooltip( _( "Route selected pad connections as a bundle along a free-form sketch" ) )
+        .Icon( BITMAPS::add_tracks )
+        .Flags( AF_ACTIVATE ) );
+
 TOOL_ACTION PCB_ACTIONS::routerSettingsDialog( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.SettingsDialog" )
         .Scope( AS_GLOBAL )
