@@ -333,9 +333,16 @@ bool LINE_PLACER::mergeHead()
     SHAPE_LINE_CHAIN& head = m_head.Line();
     SHAPE_LINE_CHAIN& tail = m_tail.Line();
 
-    const int ForbiddenAngles = DIRECTION_45::ANG_ACUTE
-                                    | DIRECTION_45::ANG_HALF_FULL
-                                    | DIRECTION_45::ANG_UNDEFINED;
+    int ForbiddenAngles = DIRECTION_45::ANG_ACUTE
+                              | DIRECTION_45::ANG_HALF_FULL
+                              | DIRECTION_45::ANG_UNDEFINED;
+
+    DIRECTION_45::CORNER_MODE cornerMode = Settings().GetCornerMode();
+
+    // In the 45-degree corner modes a right angle is never legal output.  Refuse to freeze one
+    // into the tail; the next routing iteration will pull back and look for a proper posture.
+    if( cornerMode == DIRECTION_45::MITERED_45 || cornerMode == DIRECTION_45::ROUNDED_45 )
+        ForbiddenAngles |= DIRECTION_45::ANG_RIGHT;
 
     head.Simplify();
     tail.Simplify();
@@ -959,6 +966,27 @@ bool LINE_PLACER::rhShoveOnly( const VECTOR2I& aP, LINE& aNewHead, LINE& aNewTai
 
     if( walkSolids.EndsWithVia() )
         PNS_DBG( Dbg(), AddPoint, newHead.Via().Pos(), RED, 1000000, wxString::Format( "SVIA [%d]", viaOk?1:0 ) );
+
+    // Merely routing near another trace shouldn't disturb it.  If the head only grazes the
+    // outer half of the required clearance, hug the neighbour by walking around it; shoving
+    // starts once the head genuinely pushes past that.
+    const int trackKinds = ITEM::SEGMENT_T | ITEM::ARC_T | ITEM::VIA_T;
+
+    if( NODE::OPT_OBSTACLE nearest = m_currentNode->CheckColliding( &walkSolids, trackKinds ) )
+    {
+        COLLISION_SEARCH_OPTIONS opts;
+
+        opts.m_kindMask = trackKinds;
+        opts.m_limitCount = 1;
+        opts.m_overrideClearance =
+                m_currentNode->GetClearance( &walkSolids, nearest->m_item ) / 2;
+
+        if( !m_currentNode->CheckColliding( &walkSolids, opts )
+                && rhWalkOnly( aP, aNewHead, aNewTail ) )
+        {
+            return true;
+        }
+    }
 
     if( m_placingVia && viaOk )
     {
@@ -1987,7 +2015,20 @@ void LINE_PLACER::simplifyNewLine( NODE* aNode, LINKED_ITEM* aLatest )
     LINE l_orig = aNode->AssembleLine( aLatest, nullptr, false, false, false );
     LINE l( l_orig );
 
-    bool optimized = OPTIMIZER::Optimize( &l, OPTIMIZER::MERGE_COLINEAR, aNode );
+    // The tail is frozen incrementally while dragging, so the assembled line can contain
+    // artifacts the per-move head optimization never saw: cramped 45/45 pairs, stubs and
+    // right-angle joints at old head/tail boundaries.  Clean those up on the final line, but
+    // only those: rewrites are restricted to artifact-containing spans of a few segments, so
+    // clean geometry the user deliberately routed is never shortened behind their back.
+    OPTIMIZER optimizer( aNode );
+    optimizer.SetEffortLevel( OPTIMIZER::MERGE_COLINEAR | OPTIMIZER::MERGE_SEGMENTS
+                              | OPTIMIZER::RELAX_CRAMPED_CORNERS );
+    optimizer.SetCollisionMask( -1 );
+    optimizer.SetMaxMergeStep( 3 );
+    optimizer.SetArtifactCleanupOnly( true );
+
+    LINE l_pre( l );
+    bool optimized = optimizer.Optimize( &l_pre, &l );
 
     SHAPE_LINE_CHAIN simplified( l.CLine() );
 

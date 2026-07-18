@@ -61,7 +61,14 @@ public:
     ~COST_ESTIMATOR() {};
 
     static int CornerCost( const SEG& aA, const SEG& aB );
-    static int CornerCost( const SHAPE_LINE_CHAIN& aLine );
+
+    /**
+     * When aMinSegLength is positive, interior segments shorter than it are treated as cramped:
+     * two 45-degree corners joined by a stub read as a single sharp bend, so they are charged
+     * extra in proportion to how far below the minimum they fall.  Endpoints (pad exits) are
+     * exempt.
+     */
+    static int CornerCost( const SHAPE_LINE_CHAIN& aLine, int aMinSegLength = 0 );
     static int CornerCost( const LINE& aLine );
 
     void Add( const LINE& aLine );
@@ -105,8 +112,11 @@ public:
         RESTRICT_VERTEX_RANGE = 0x40,
         MERGE_COLINEAR        = 0x80,    ///< Merge co-linear segments
         RESTRICT_AREA         = 0x100,
-        LIMIT_CORNER_COUNT    = 0x200  ///< Do not attempt to optimize if the resulting line's
+        LIMIT_CORNER_COUNT    = 0x200, ///< Do not attempt to optimize if the resulting line's
                                        ///< corner count is outside the predefined range
+        RELAX_CRAMPED_CORNERS = 0x400  ///< Widen tight wraps (two same-winding 45-degree turns
+                                       ///< joined by a short segment) by shifting the middle
+                                       ///< segment away from the wrapped obstacle
     };
 
     OPTIMIZER( NODE* aWorld );
@@ -132,6 +142,26 @@ public:
     void SetEffortLevel( int aEffort )
     {
         m_effortLevel = aEffort;
+    }
+
+    /**
+     * Limit merge bypasses to spans of at most aMaxStep segments (0 = unlimited).  A small limit
+     * removes local artifacts (stubs, cramped corners) without straightening longer, deliberately
+     * routed detours.
+     */
+    void SetMaxMergeStep( int aMaxStep )
+    {
+        m_maxMergeStep = aMaxStep;
+    }
+
+    /**
+     * Restrict merge rewrites to spans that contain an artifact: a right-angle or sharper
+     * corner, or a cramped interior segment.  Cleanly drawn geometry is left untouched even
+     * when a shorter DRC-legal path exists, preserving deliberately routed detours.
+     */
+    void SetArtifactCleanupOnly( bool aEnable )
+    {
+        m_artifactCleanupOnly = aEnable;
     }
 
     void SetPreserveVertex( const VECTOR2I& aV )
@@ -172,6 +202,7 @@ private:
     bool mergeObtuse( LINE* aLine );
     bool mergeFull( LINE* aLine );
     bool mergeColinear( LINE* aLine );
+    bool relaxCrampedCorners( LINE* aLine );
     bool runSmartPads( LINE* aLine );
     bool mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentLine, int step );
     bool fanoutCleanup( LINE * aLine );
@@ -205,6 +236,8 @@ private:
     NODE*               m_world;
     int                 m_collisionKindMask;
     int                 m_effortLevel;
+    int                 m_maxMergeStep;
+    bool                m_artifactCleanupOnly;
 
     VECTOR2I            m_preservedVertex;
     std::pair<int, int> m_restrictedVertexRange;

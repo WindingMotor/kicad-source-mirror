@@ -25,6 +25,7 @@
 #include <geometry/shape_simple.h>
 
 #include <cmath>
+#include <limits>
 
 #include "pns_arc.h"
 #include "pns_line.h"
@@ -57,12 +58,42 @@ int COST_ESTIMATOR::CornerCost( const SEG& aA, const SEG& aB )
 }
 
 
-int COST_ESTIMATOR::CornerCost( const SHAPE_LINE_CHAIN& aLine )
+int COST_ESTIMATOR::CornerCost( const SHAPE_LINE_CHAIN& aLine, int aMinSegLength )
 {
     int total = 0;
 
     for( int i = 0; i < aLine.SegmentCount() - 1; ++i )
         total += CornerCost( aLine.CSegment( i ), aLine.CSegment( i + 1 ) );
+
+    if( aMinSegLength > 0 )
+    {
+        // Angle classes alone cannot distinguish a pair of 45-degree corners joined by a long
+        // diagonal from the same pair joined by a stub, even though the latter visually reads
+        // as a single 90-degree bend.  Charge cramped interior segments up to the cost of a
+        // right-angle corner so the merge passes gain a gradient toward longer miters.
+        constexpr int crampedPenalty = 30;
+
+        for( int i = 1; i < aLine.SegmentCount() - 1; ++i )
+        {
+            long long length = aLine.CSegment( i ).Length();
+
+            if( length == 0 || length >= aMinSegLength )
+                continue;
+
+            DIRECTION_45 prev( aLine.CSegment( i - 1 ) );
+            DIRECTION_45 mid( aLine.CSegment( i ) );
+
+            if( prev.Angle( mid ) == DIRECTION_45::ANG_STRAIGHT
+                    || mid.Angle( DIRECTION_45( aLine.CSegment( i + 1 ) ) )
+                               == DIRECTION_45::ANG_STRAIGHT )
+            {
+                continue;
+            }
+
+            total += static_cast<int>( crampedPenalty * ( aMinSegLength - length )
+                                       / aMinSegLength );
+        }
+    }
 
     return total;
 }
@@ -114,8 +145,97 @@ OPTIMIZER::OPTIMIZER( NODE* aWorld ) :
     m_world( aWorld ),
     m_collisionKindMask( ITEM::ANY_T ),
     m_effortLevel( MERGE_SEGMENTS ),
+    m_maxMergeStep( 0 ),
+    m_artifactCleanupOnly( false ),
     m_restrictAreaIsStrict( false )
 {
+}
+
+
+// Minimum length an interior segment must have before its corners stop being charged as cramped.
+// Below this multiple of the track width, a 45/45 corner pair visually degenerates into a 90.
+static int crampedSegLengthThreshold( const LINE* aLine )
+{
+    return 4 * aLine->Width();
+}
+
+
+// Corner classes that 45-degree routing must never produce.  In the 90-degree corner modes,
+// right angles are the intended output and only the sharper classes are forbidden.
+static int forbiddenCornerMask( bool aIs90Mode )
+{
+    int mask = DIRECTION_45::ANG_ACUTE | DIRECTION_45::ANG_HALF_FULL
+               | DIRECTION_45::ANG_UNDEFINED;
+
+    if( !aIs90Mode )
+        mask |= DIRECTION_45::ANG_RIGHT;
+
+    return mask;
+}
+
+
+static int countForbiddenCorners( const SHAPE_LINE_CHAIN& aPath, int aAngleMask )
+{
+    int count = 0;
+
+    for( int i = 0; i < aPath.SegmentCount() - 1; ++i )
+    {
+        if( DIRECTION_45( aPath.CSegment( i ) ).Angle( DIRECTION_45( aPath.CSegment( i + 1 ) ) )
+                & aAngleMask )
+        {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+
+// Does the span of segments [aFirstSeg, aLastSeg] contain geometry that reads as a routing
+// artifact: a right-angle or sharper corner, or a cramped interior segment?  Used by the
+// artifact-cleanup mode to leave deliberately drawn geometry alone.
+static bool spanHasArtifact( const SHAPE_LINE_CHAIN& aPath, int aFirstSeg, int aLastSeg,
+                             int aMinSegLength )
+{
+    for( int i = aFirstSeg; i <= aLastSeg; ++i )
+    {
+        const SEG seg = aPath.CSegment( i );
+
+        if( i > aFirstSeg )
+        {
+            switch( DIRECTION_45( aPath.CSegment( i - 1 ) ).Angle( DIRECTION_45( seg ) ) )
+            {
+            case DIRECTION_45::ANG_RIGHT:
+            case DIRECTION_45::ANG_ACUTE:
+            case DIRECTION_45::ANG_HALF_FULL:
+            case DIRECTION_45::ANG_UNDEFINED:
+                return true;
+            default:
+                break;
+            }
+        }
+
+        if( i > 0 && i < aPath.SegmentCount() - 1 )
+        {
+            long long length = seg.Length();
+
+            if( length < aMinSegLength )
+            {
+                DIRECTION_45 prev( aPath.CSegment( i - 1 ) );
+                DIRECTION_45 mid( seg );
+
+                if( length == 0
+                        || ( prev.Angle( mid ) != DIRECTION_45::ANG_STRAIGHT
+                             && mid.Angle( DIRECTION_45( aPath.CSegment( i + 1 ) ) )
+                                        != DIRECTION_45::ANG_STRAIGHT ) )
+                {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
 }
 
 
@@ -546,6 +666,9 @@ bool OPTIMIZER::mergeFull( LINE* aLine )
     SHAPE_LINE_CHAIN& line = aLine->Line();
     int step = line.SegmentCount() - 1;
 
+    if( m_maxMergeStep > 0 )
+        step = std::min( step, m_maxMergeStep );
+
     int segs_pre = line.SegmentCount();
 
     line.Simplify2();
@@ -603,6 +726,94 @@ bool OPTIMIZER::mergeColinear( LINE* aLine )
     }
 
     return line.SegmentCount() < nSegs;
+}
+
+
+bool OPTIMIZER::relaxCrampedCorners( LINE* aLine )
+{
+    SHAPE_LINE_CHAIN& line = aLine->Line();
+    int minLength = crampedSegLengthThreshold( aLine );
+    bool modified = false;
+
+    for( int i = 1; i < line.SegmentCount() - 1; ++i )
+    {
+        const SEG mid = line.CSegment( i );
+        long long midLength = mid.Length();
+
+        if( midLength == 0 || midLength >= minLength )
+            continue;
+
+        const SEG prev = line.CSegment( i - 1 );
+        const SEG next = line.CSegment( i + 1 );
+        DIRECTION_45 dirPrev( prev );
+        DIRECTION_45 dirMid( mid );
+        DIRECTION_45 dirNext( next );
+
+        // A tight wrap around an obstacle hull cannot be improved by the merge passes: every
+        // shortcut cuts into the hull and is rejected, so the sharp point is a stable local
+        // minimum.  The only fix is the opposite move — push the middle segment away from the
+        // wrapped obstacle until the wrap is wide enough to read as two proper miters.  Only
+        // same-winding 45-degree corner pairs gain length from this shift; zig-zag jogs are
+        // left to the merge passes.
+        if( dirPrev.Angle( dirMid ) != DIRECTION_45::ANG_OBTUSE
+                || dirMid.Angle( dirNext ) != DIRECTION_45::ANG_OBTUSE )
+        {
+            continue;
+        }
+
+        VECTOR2I midDir = mid.B - mid.A;
+        auto crossA = ( prev.B - prev.A ).Cross( midDir );
+        auto crossB = midDir.Cross( next.B - next.A );
+
+        if( crossA == 0 || crossB == 0 || ( crossA > 0 ) != ( crossB > 0 ) )
+            continue;
+
+        int wantedShift = static_cast<int>( ( minLength - midLength + 1 ) / 2 );
+
+        for( int shift = wantedShift; shift > 0; shift /= 2 )
+        {
+            VECTOR2I normal = midDir.Perpendicular().Resize( shift );
+
+            // Perpendicular() is the left normal; a left-turning wrap encloses its obstacle on
+            // the left, so move right, and vice versa.
+            if( crossA > 0 )
+                normal = -normal;
+
+            SEG shifted( mid.A + normal, mid.B + normal );
+            OPT_VECTOR2I newA = prev.IntersectLines( shifted );
+            OPT_VECTOR2I newB = shifted.IntersectLines( next );
+
+            if( !newA || !newB )
+                break;
+
+            // Guard against intersection rounding flipping any of the three directions.
+            if( DIRECTION_45( SEG( prev.A, *newA ) ) != dirPrev
+                    || DIRECTION_45( SEG( *newA, *newB ) ) != dirMid
+                    || DIRECTION_45( SEG( *newB, next.B ) ) != dirNext )
+            {
+                break;
+            }
+
+            SHAPE_LINE_CHAIN replacement;
+            replacement.Append( prev.A );
+            replacement.Append( *newA );
+            replacement.Append( *newB );
+            replacement.Append( next.B );
+
+            if( checkColliding( aLine, replacement ) )
+                continue;
+
+            if( !checkConstraints( i - 1, i + 2, aLine, line, replacement ) )
+                continue;
+
+            line.Replace( prev.Index(), next.Index(), replacement );
+            line.Simplify2();
+            modified = true;
+            break;
+        }
+    }
+
+    return modified;
 }
 
 
@@ -673,6 +884,10 @@ bool OPTIMIZER::Optimize( const LINE* aLine, LINE* aResult, LINE* aRoot )
         rv |= runSmartPads( aResult );
 
     // TODO: Fix for arcs
+    if( !hasArcs && m_effortLevel & RELAX_CRAMPED_CORNERS )
+        rv |= relaxCrampedCorners( aResult );
+
+    // TODO: Fix for arcs
     if( !hasArcs && m_effortLevel & FANOUT_CLEANUP )
         rv |= fanoutCleanup( aResult );
 
@@ -684,13 +899,21 @@ bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step
 {
     int n_segs = aCurrentPath.SegmentCount();
 
-    int cost_orig = COST_ESTIMATOR::CornerCost( aCurrentPath );
+    int       minSegLength = crampedSegLengthThreshold( aLine );
+    int       cost_orig = COST_ESTIMATOR::CornerCost( aCurrentPath, minSegLength );
+    long long length_orig = aCurrentPath.Length();
 
     if( aLine->SegmentCount() < 2 )
         return false;
 
     DIRECTION_45::CORNER_MODE cornerMode = ROUTER::GetInstance()->Settings().GetCornerMode();
     bool is90mode = cornerMode == DIRECTION_45::MITERED_90 || cornerMode == DIRECTION_45::ROUNDED_90;
+
+    // A bypass is 45-legal internally, but the corners where it joins the surrounding path are
+    // not constrained by construction.  Without this guard, a rewrite that removes several
+    // obtuse corners can pay for introducing a brand-new right angle and still look cheaper.
+    int forbiddenMask = forbiddenCornerMask( is90mode );
+    int bad_orig = countForbiddenCorners( aCurrentPath, forbiddenMask );
 
     DIRECTION_45 orig_start( aLine->CSegment( 0 ), is90mode );
     DIRECTION_45 orig_end( aLine->CSegment( -1 ), is90mode );
@@ -705,17 +928,22 @@ bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step
             continue;
         }
 
+        if( m_artifactCleanupOnly && !spanHasArtifact( aCurrentPath, n, n + step, minSegLength ) )
+            continue;
+
         const SEG s1    = aCurrentPath.CSegment( n );
         const SEG s2    = aCurrentPath.CSegment( n + step );
 
         SHAPE_LINE_CHAIN path[2];
         SHAPE_LINE_CHAIN* picked = nullptr;
         int cost[2];
+        long long length[2];
 
         for( int i = 0; i < 2; i++ )
         {
             SHAPE_LINE_CHAIN bypass = DIRECTION_45().BuildInitialTrace( s1.A, s2.B, i, cornerMode );
             cost[i] = INT_MAX;
+            length[i] = std::numeric_limits<long long>::max();
 
             bool ok = false;
 
@@ -729,13 +957,32 @@ bool OPTIMIZER::mergeStep( LINE* aLine, SHAPE_LINE_CHAIN& aCurrentPath, int step
                 path[i] = aCurrentPath;
                 path[i].Replace( s1.Index(), s2.Index(), bypass );
                 path[i].Simplify2();
-                cost[i] = COST_ESTIMATOR::CornerCost( path[i] );
+
+                if( countForbiddenCorners( path[i], forbiddenMask ) > bad_orig )
+                    continue;
+
+                cost[i] = COST_ESTIMATOR::CornerCost( path[i], minSegLength );
+                length[i] = path[i].Length();
             }
         }
 
-        if( cost[0] < cost_orig && cost[0] < cost[1] )
+        // Cost-equal candidates are accepted when strictly shorter: micro-jogs are cost-neutral
+        // under the angle metric alone and would otherwise be stable.  Each accepted step
+        // strictly decreases (cost, length), which guarantees the merge loop terminates.
+        auto isBetter =
+                []( int aCost, long long aLength, int aRefCost, long long aRefLength )
+                {
+                    return aCost < aRefCost || ( aCost == aRefCost && aLength < aRefLength );
+                };
+
+        bool better0 = isBetter( cost[0], length[0], cost_orig, length_orig );
+        bool better1 = isBetter( cost[1], length[1], cost_orig, length_orig );
+
+        if( better0 && better1 )
+            picked = isBetter( cost[1], length[1], cost[0], length[0] ) ? &path[1] : &path[0];
+        else if( better0 )
             picked = &path[0];
-        else if( cost[1] < cost_orig )
+        else if( better1 )
             picked = &path[1];
 
         if( picked )
@@ -1024,7 +1271,13 @@ int OPTIMIZER::smartPadsSingle( LINE* aLine, ITEM* aPad, bool aEnd, int aEndVert
     // here is that if the pad is oblong, the track should not exit the shorter side and parallel
     // the pad but should follow the pad's preferential direction before exiting.
     // The baseline guess is to start with the existing line the user has drawn.
-    int              min_cost   = COST_ESTIMATOR::CornerCost( *aLine );
+    DIRECTION_45::CORNER_MODE cornerMode = ROUTER::GetInstance()->Settings().GetCornerMode();
+    bool is90mode = cornerMode == DIRECTION_45::MITERED_90 || cornerMode == DIRECTION_45::ROUNDED_90;
+    int  forbiddenMask = forbiddenCornerMask( is90mode );
+
+    int              minSegLength = crampedSegLengthThreshold( aLine );
+    int              bad_orig   = countForbiddenCorners( aLine->CLine(), forbiddenMask );
+    int              min_cost   = COST_ESTIMATOR::CornerCost( aLine->CLine(), minSegLength );
     long long int    max_length = 0;
     bool             found      = false;
     int              p_best     = -1;
@@ -1033,8 +1286,11 @@ int OPTIMIZER::smartPadsSingle( LINE* aLine, ITEM* aPad, bool aEnd, int aEndVert
     for( RtVariant& vp : variants )
     {
         LINE tmp( *aLine, std::get<2>( vp ) );
-        int cost = COST_ESTIMATOR::CornerCost( std::get<2>( vp ) );
+        int cost = COST_ESTIMATOR::CornerCost( std::get<2>( vp ), minSegLength );
         long long int len = std::get<1>( vp );
+
+        if( countForbiddenCorners( std::get<2>( vp ), forbiddenMask ) > bad_orig )
+            continue;
 
         if( !checkColliding( &tmp ) )
         {

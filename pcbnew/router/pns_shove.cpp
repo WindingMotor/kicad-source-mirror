@@ -2063,6 +2063,10 @@ void SHOVE::runOptimizer( NODE* aNode )
 
     optFlags |= OPTIMIZER::LIMIT_CORNER_COUNT;
 
+    // Shoved lines hug obstacle hulls, so a wrap around a hull corner is a stable sharp point
+    // that the merge passes can never widen; let the optimizer push such wraps outward.
+    optFlags |= OPTIMIZER::RELAX_CRAMPED_CORNERS;
+
     if( area )
     {
         SHAPE_RECT r( *area );
@@ -2088,44 +2092,63 @@ void SHOVE::runOptimizer( NODE* aNode )
 
     std::set<const ITEM*> itemsChk;
 
-    for( int pass = 0; pass < n_passes; pass++ )
-    {
-        std::reverse( m_optimizerQueue.begin(), m_optimizerQueue.end() );
-
-        PNS_DBG( Dbg(), Message, wxString::Format( wxT( "optimize %d lines, pass %d"), (int)m_optimizerQueue.size(), (int)pass ) );
-
-        for( int i = 0; i < (int) m_optimizerQueue.size(); i++ )
-        {
-            LINE& lineToOpt = m_optimizerQueue[i];
-            LINE* rootLine = nullptr;
-            auto rootEntry = findRootLine( lineToOpt );
-
-            if( rootEntry )
+    auto optimizeQueue =
+            [&]( OPTIMIZER& aOptimizer, int aPasses )
             {
-                rootLine = rootEntry->rootLine.get();
+                for( int pass = 0; pass < aPasses; pass++ )
+                {
+                    std::reverse( m_optimizerQueue.begin(), m_optimizerQueue.end() );
 
-                if( rootEntry->policy & SHP_DONT_OPTIMIZE )
-                    continue;
-                if( rootEntry->isHead )
-                    continue;
-            }
+                    PNS_DBG( Dbg(), Message, wxString::Format( wxT( "optimize %d lines, pass %d"),
+                                                               (int)m_optimizerQueue.size(),
+                                                               (int)pass ) );
 
-            LINE optimized;
-            if( optimizer.Optimize( &lineToOpt, &optimized, rootLine ) )
-            {
-                assert( optimized.LinkCount() == 0 );
+                    for( int i = 0; i < (int) m_optimizerQueue.size(); i++ )
+                    {
+                        LINE& lineToOpt = m_optimizerQueue[i];
+                        LINE* rootLine = nullptr;
+                        auto rootEntry = findRootLine( lineToOpt );
 
-                //PNS_DBG( Dbg(), AddShape, &lineToOpt.CLine(), BLUE, 0, wxT( "shove-pre-opt" ) );
-                //if( rootLine )
-                  //  PNS_DBG( Dbg(), AddItem, rootLine, RED, 0, wxT( "shove-root-opt" ) );
+                        if( rootEntry )
+                        {
+                            rootLine = rootEntry->rootLine.get();
 
-                replaceLine( lineToOpt, optimized, false, aNode );
-                m_optimizerQueue[i] = std::move( optimized ); // keep links in the lines in the queue up to date
+                            if( rootEntry->policy & SHP_DONT_OPTIMIZE )
+                                continue;
+                            if( rootEntry->isHead )
+                                continue;
+                        }
 
-                //PNS_DBG( Dbg(), AddShape, &optimized.CLine(), GREEN, 0, wxT( "shove-post-opt" ) );
-            }
-        }
-    }
+                        LINE optimized;
+                        if( aOptimizer.Optimize( &lineToOpt, &optimized, rootLine ) )
+                        {
+                            assert( optimized.LinkCount() == 0 );
+
+                            replaceLine( lineToOpt, optimized, false, aNode );
+
+                            // keep links in the lines in the queue up to date
+                            m_optimizerQueue[i] = std::move( optimized );
+                        }
+                    }
+                }
+            };
+
+    optimizeQueue( optimizer, n_passes );
+
+    // The area restriction above confines optimization to the region affected by this shove
+    // run, so artifacts left along a trace by earlier runs accumulate as the user drags.
+    // Follow up with an unrestricted artifact-only pass: it rewrites only spans containing
+    // right angles, stubs or cramped corners, so it cannot pull a line off its intended path.
+    OPTIMIZER artifactCleanup( aNode );
+
+    artifactCleanup.SetEffortLevel( ( OPTIMIZER::MERGE_SEGMENTS | OPTIMIZER::MERGE_COLINEAR
+                                      | OPTIMIZER::RELAX_CRAMPED_CORNERS )
+                                    & ~m_optFlagDisableMask );
+    artifactCleanup.SetCollisionMask( ITEM::ANY_T );
+    artifactCleanup.SetMaxMergeStep( 3 );
+    artifactCleanup.SetArtifactCleanupOnly( true );
+
+    optimizeQueue( artifactCleanup, 1 );
 }
 
 
